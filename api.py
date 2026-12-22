@@ -14,7 +14,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 ROOT = Path(__file__).resolve().parent
@@ -42,11 +42,21 @@ class PredictionRequest(BaseModel):
     statezip: str = Field(pattern=r"^WA \d{5}$")
     sale_month: Literal[5, 6, 7]
 
+    @model_validator(mode="after")
+    def validate_property_constraints(self) -> PredictionRequest:
+        if self.sqft_above + self.sqft_basement > self.sqft_living:
+            raise ValueError("sqft_above + sqft_basement must not exceed sqft_living")
+        if self.yr_renovated != 0 and self.yr_renovated < self.yr_built:
+            raise ValueError("yr_renovated must be 0 or greater than or equal to yr_built")
+        return self
+
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     if not MODEL_PATH.is_file():
         raise RuntimeError(f"Model file not found: {MODEL_PATH}")
+    if not METADATA_PATH.is_file():
+        raise RuntimeError(f"Model metadata file not found: {METADATA_PATH}")
     application.state.model = joblib.load(MODEL_PATH)
     application.state.metadata = json.loads(METADATA_PATH.read_text(encoding="utf-8"))
     prep = application.state.model.named_steps["prep"]
